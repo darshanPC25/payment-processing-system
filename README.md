@@ -183,21 +183,30 @@ This starts:
 
 ### 2. Start Services
 
-Start each service from its respective repo:
+Clone and run each service in a separate terminal:
 
+**Account Service**
 ```bash
-# Account Service
+git clone https://github.com/darshanPC25/payment-processing-account-service.git
 cd payment-processing-account-service
 mvn spring-boot:run
+```
 
-# Transaction Service
+**Transaction Service**
+```bash
+git clone https://github.com/darshanPC25/payment-processing-transaction-service.git
 cd payment-processing-transaction-service
 mvn spring-boot:run
+```
 
-# Notification Service
+**Notification Service**
+```bash
+git clone https://github.com/darshanPC25/payment-processing-notification-service.git
 cd payment-processing-notification-service
 mvn spring-boot:run
 ```
+
+> Start Account Service first — Transaction Service depends on it for debit/credit calls.
 
 ### 3. View Emails
 
