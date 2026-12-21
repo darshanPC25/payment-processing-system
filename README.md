@@ -80,6 +80,7 @@ flowchart LR
 | Account Service | [payment-processing-account-service](https://github.com/darshanPC25/payment-processing-account-service) | `8081` | Accounts, wallet deposit/withdraw, JWT auth |
 | Transaction Service | [payment-processing-transaction-service](https://github.com/darshanPC25/payment-processing-transaction-service) | `8082` | Payment processing, idempotency, locking, Kafka producer |
 | Notification Service | [payment-processing-notification-service](https://github.com/darshanPC25/payment-processing-notification-service) | `8083` | Kafka consumer, sender/receiver email notifications |
+| Frontend (darshanPay Web) | [payment-processing-frontend](https://github.com/darshanPC25/payment-processing-frontend) | `5173` (dev) | React 19 + Vite UI for auth, wallet, transfers, and receipts |
 
 ### Account Service LLD
 ![Account Service LLD](docs/LLD-account-service.png)

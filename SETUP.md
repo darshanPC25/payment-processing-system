@@ -25,6 +25,7 @@ git clone https://github.com/darshanPC25/payment-processing-system.git
 git clone https://github.com/darshanPC25/payment-processing-account-service.git
 git clone https://github.com/darshanPC25/payment-processing-transaction-service.git
 git clone https://github.com/darshanPC25/payment-processing-notification-service.git
+git clone https://github.com/darshanPC25/payment-processing-frontend.git
 ```
 
 ---
@@ -186,9 +187,10 @@ Open [http://localhost:8025](http://localhost:8025) in your browser to view the 
 
 ## Step 7 — Run the darshanPay Frontend (Optional)
 
-If you have the frontend repo (`payment-processing-frontend`):
+Clone (if you skipped it in Step 1) and run [payment-processing-frontend](https://github.com/darshanPC25/payment-processing-frontend):
 
 ```bash
+git clone https://github.com/darshanPC25/payment-processing-frontend.git
 cd payment-processing-frontend
 npm install --legacy-peer-deps
 npm run dev
