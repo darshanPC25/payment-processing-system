@@ -1,5 +1,7 @@
 # darshanPay — Distributed Payment Processing System
 
+![Home: the balance, shown as the notes it would be in cash, with the latest activity below](docs/screenshots/home.png)
+
 A distributed payment processing platform built with **Java 17** and **Spring Boot 4.0.6** microservices, paired with a React + Vite frontend (**darshanPay**). The system implements wallet management, payment processing, Redis-backed idempotency and distributed locking, Kafka event-driven email notifications, and stateless HS256 JWT authentication.
 
 ---
@@ -7,6 +9,7 @@ A distributed payment processing platform built with **Java 17** and **Spring Bo
 ## Table of Contents
 
 - [Overview](#overview)
+- [Screenshots](#screenshots)
 - [Architecture](#architecture)
 - [Repositories & Services](#repositories--services)
 - [Tech Stack](#tech-stack)
@@ -21,10 +24,56 @@ A distributed payment processing platform built with **Java 17** and **Spring Bo
 ## Overview
 
 darshanPay models a microservices-based payment platform where:
-- **Account Service** owns wallet accounts, balances, deposits, withdrawals, and JWT issuance.
-- **Transaction Service** orchestrates payments between wallets using Redis idempotency caching, Redis distributed locking, PostgreSQL persistence, and Kafka event publishing.
-- **Notification Service** consumes `payment-events` asynchronously from Kafka and dispatches plain-text confirmation emails to both sender and receiver via MailHog SMTP.
-- **Frontend (darshanPay Web App)** provides a responsive dashboard, auth flow, wallet controls, idempotent send-money workflow, transaction receipt view, and dark/light theme.
+- **Account Service** owns accounts, passwords, balances and login tokens, and moves money between accounts atomically.
+- **Transaction Service** runs payments and refunds, with idempotency, a per-sender Redis lock, automatic reconciliation and a transactional outbox for events.
+- **Notification Service** consumes `payment-events` from Kafka and emails both sides via MailHog SMTP.
+- **Frontend (darshanPay Web App)** lets people open an account, pay by email, see their activity and refund payments. Balances update by themselves when money arrives.
+
+---
+
+## Screenshots
+
+The names, amounts and dates below are demo data.
+
+### Send money
+
+Every amount is shown as notes, each in the colour of the real denomination and its true relative length. You review the payment before anything is sent.
+
+| Review | Sent |
+|---|---|
+| ![Review page: Send ₹770.00 to Ravi Kumar?](docs/screenshots/send-review.png) | ![Confirmation: Sent to Ravi Kumar](docs/screenshots/send-done.png) |
+
+### Receive money
+
+The receiver's balance and activity update within a few seconds, with no refresh. They can open the receipt and refund the payment.
+
+| Money arrives | Receipt |
+|---|---|
+| ![Home page with the message: You received ₹770.00](docs/screenshots/money-received.png) | ![Receipt with Download, Print and Refund buttons](docs/screenshots/receipt.png) |
+
+### Activity
+
+Reads like a passbook, with money in and money out in separate columns.
+
+![Activity page with filters and a list of payments grouped by day](docs/screenshots/activity.png)
+
+### Sign in and open an account
+
+| Sign in | Open an account |
+|---|---|
+| ![Sign-in page](docs/screenshots/sign-in.png) | ![Account form with the opening balance shown as notes](docs/screenshots/open-account.png) |
+
+### Phone and dark mode
+
+![Home, Send money and Activity on a phone](docs/screenshots/phone.png)
+
+![Home page in dark mode](docs/screenshots/home-dark.png)
+
+### Email confirmations
+
+Both people get an email after every payment and refund. Locally they arrive in MailHog.
+
+![MailHog showing payment and refund emails for two demo users](docs/screenshots/emails.png)
 
 ---
 
@@ -43,7 +92,7 @@ flowchart LR
     subgraph Services["Spring Boot 4.0.6 Microservices (Java 17)"]
         AS["Account Service\n:8081\n/auth/**, /api/accounts/**"]
         TS["Transaction Service\n:8082\n/api/transactions/**"]
-        NS["Notification Service\n:8083\n(No REST endpoints)"]
+        NS["Notification Service\n:8083\n(/health only)"]
     end
 
     subgraph Infra["Docker Compose Infrastructure"]
@@ -59,15 +108,15 @@ flowchart LR
     AS -->|"Spring Data JPA"| PGA
     TS -->|"Spring Data JPA"| PGT
     TS -->|"SET NX Lock + Idempotency"| Redis
-    TS -->|"RestTemplate (sync)"| AS
-    TS -->|"KafkaTemplate"| Kafka
+    TS -->|"POST /internal/transfers\n(service key)"| AS
+    TS -->|"Outbox publisher"| Kafka
     Kafka -->|"@KafkaListener\ngroup: notification-group"| NS
     NS -->|"JavaMailSender"| MailHog
 ```
 
 **Key architectural properties:**
 - **Database per service:** `account_db` (`:5434`) and `transaction_db` (`:5435`) are completely isolated.
-- **Sync + Async communication:** Synchronous REST (`RestTemplate`) between Transaction Service and Account Service; asynchronous Kafka events (`payment-events`) to Notification Service.
+- **Sync + Async communication:** One synchronous, repeatable REST call from Transaction Service to Account Service; asynchronous Kafka events (`payment-events`) to Notification Service.
 - **Shared Redis layer:** Used by Transaction Service for idempotency lookups (24h TTL) and per-sender distributed locks (30s TTL).
 
 ---
@@ -77,15 +126,18 @@ flowchart LR
 | Component | Repository | Port | Responsibility |
 |---|---|---|---|
 | System Infra & Docs | `payment-processing-system` (this repo) | — | Docker Compose, architecture diagrams, setup guide |
-| Account Service | [payment-processing-account-service](https://github.com/darshanPC25/payment-processing-account-service) | `8081` | Accounts, wallet deposit/withdraw, JWT auth |
-| Transaction Service | [payment-processing-transaction-service](https://github.com/darshanPC25/payment-processing-transaction-service) | `8082` | Payment processing, idempotency, locking, Kafka producer |
-| Notification Service | [payment-processing-notification-service](https://github.com/darshanPC25/payment-processing-notification-service) | `8083` | Kafka consumer, sender/receiver email notifications |
-| Frontend (darshanPay Web) | [payment-processing-frontend](https://github.com/darshanPC25/payment-processing-frontend) | `5173` (dev) | React 19 + Vite UI for auth, wallet, transfers, and receipts |
+| Account Service | [payment-processing-account-service](https://github.com/darshanPC25/payment-processing-account-service) | `8081` | Accounts, passwords, balances, ledger, atomic transfers, JWT |
+| Transaction Service | [payment-processing-transaction-service](https://github.com/darshanPC25/payment-processing-transaction-service) | `8082` | Payments, refunds, history, reconciliation, Kafka producer |
+| Notification Service | [payment-processing-notification-service](https://github.com/darshanPC25/payment-processing-notification-service) | `8083` | Kafka consumer, emails, retries, dead-letter topic |
+| Frontend (darshanPay Web) | [payment-processing-frontend](https://github.com/darshanPC25/payment-processing-frontend) | `5173` (dev) | React 19 + Vite app for accounts, payments, activity and receipts |
 
 ### Account Service LLD
 ![Account Service LLD](docs/LLD-account-service.png)
 
 ### Transaction Service LLD
+
+> The diagram predates the atomic transfer: debit and credit are now one call to `/internal/transfers`, and events are published from the outbox table.
+
 ![Transaction Service LLD](docs/LLD-transection-service.png)
 
 ### Notification Service LLD
@@ -101,147 +153,95 @@ flowchart LR
 | Framework | Spring Boot `4.0.6` |
 | Databases | PostgreSQL 15 (`account_db`, `transaction_db`) |
 | Cache & Locking | Redis 7 (`spring-boot-starter-data-redis`) |
-| Message Broker | Apache Kafka `4.1.0` (KRaft mode — Zookeeper unused) |
+| Message Broker | Apache Kafka `4.1.0` (KRaft mode) |
 | Authentication | Spring Security + JWT (`jjwt 0.11.5`, HS256, 24h expiry) |
 | Email | `spring-boot-starter-mail` + MailHog (local SMTP) |
-| Infrastructure | Docker Compose (`v3.8`) |
+| Infrastructure | Docker Compose |
+| Migrations | Flyway |
+| Frontend | React 19, Vite 6, Tailwind CSS 4 |
 | Build Tool | Maven |
 
 ---
 
 ## Core Engineering Concepts
 
-### 1. Idempotency
-Every payment request supplies a unique `idempotencyKey` in the JSON body:
-1. Check Redis key `idempotency:<idempotencyKey>` first.
-2. If Redis misses, check PostgreSQL (`existsByIdempotencyKey`). If found, warm Redis (24h TTL) and return the existing record.
-3. After a successful payment, store `transaction.id` in Redis with a 24-hour TTL.
-
-### 2. Distributed Locking
-Before calling Account Service to debit the sender, `DistributedLockService` executes:
-```text
-SET lock:payment:<senderId> "LOCKED" NX EX 30
-```
-If lock acquisition fails, the transaction is marked `FAILED`. The lock is released inside a `finally` block.
-
-### 3. Payment Pipeline (`TransactionService.java`)
-1. Validate JWT via `JwtAuthFilter`.
-2. Check Redis idempotency cache → Postgres fallback.
-3. Save `Transaction` with status `PENDING`.
-4. Acquire Redis distributed lock for `senderId`.
-5. Debit sender (`POST http://localhost:8081/api/accounts/{senderId}/withdraw?amount={amount}`).
-6. Credit receiver (`POST http://localhost:8081/api/accounts/{receiverId}/deposit?amount={amount}`).
-7. Mark transaction `SUCCESS` and cache idempotency key in Redis (24h).
-8. Fetch sender & receiver emails (`GET /api/accounts/{id}`).
-9. Publish JSON event to Kafka topic `payment-events`.
-10. On any exception, mark `FAILED` (`@Transactional(noRollbackFor = RuntimeException.class)` commits the failure record).
-11. Release Redis lock in `finally`.
-
-### 4. Event-Driven Notifications
-`notification-service` listens on `payment-events` (`group-id: notification-group`, `auto-offset-reset: earliest`) and sends two plain-text emails from `noreply@darshanpc.com`:
-- **Sender subject:** `Payment Sent - <receiverEmail>`
-- **Receiver subject:** `Payment Received - <senderEmail>`
-
-Failures during SMTP delivery are caught and logged without affecting transaction processing.
-
-### 5. JWT Authentication
-- Signed with HS256 using a shared `jwt.secret` configured identically in `account-service` and `transaction-service`.
-- Token claims: `sub` (email), `iat`, `exp` (`86400000` ms / 24h).
-- `JwtAuthFilter` validates incoming `Authorization: Bearer <token>` headers on protected endpoints.
+- **Atomic transfers.** Account Service debits, credits and writes ledger entries in one database transaction, with row locks. There is no moment when money has left one account and not reached the other.
+- **Idempotency.** Each payment has a key that is unique in PostgreSQL (Redis is only a shortcut). Between services, the transaction id is the reference, so repeating a transfer returns the first outcome.
+- **Unknown is not failed.** If Account Service does not answer, the payment stays `PENDING`. A reconciliation job repeats the same transfer until there is a definite answer.
+- **Transactional outbox.** The event is saved in the same commit as the payment's success, then sent to Kafka. A Kafka outage delays emails but loses none.
+- **Distributed lock.** One payment at a time per sender. The lock holds a random token and only its holder can release it.
+- **Security.** BCrypt passwords, HS256 JWTs, ownership checks on every account and transaction, and a separate key for service-to-service calls.
 
 ---
 
 ## API Reference (Actual Implementation)
 
-### Account Service (`http://localhost:8081`)
-
-| Method | Endpoint | Auth | Notes |
+| Service | Method | Path | Access |
 |---|---|---|---|
-| `POST` | `/auth/login` | Public | Email-only login (`{ "email": "..." }`) → `{ "token", "email" }` |
-| `POST` | `/api/accounts` | **JWT Required** | Create wallet (`{ "name", "email", "initialBalance" }`) → `201 Created` |
-| `GET` | `/api/accounts/{id}` | JWT Required | Get wallet by UUID → `AccountResponse` |
-| `POST` | `/api/accounts/{id}/deposit?amount=` | JWT Required | Add funds → `AccountResponse` |
-| `POST` | `/api/accounts/{id}/withdraw?amount=` | JWT Required | Deduct funds → `AccountResponse` |
+| Account | POST | `/api/accounts` | Public sign-up |
+| Account | POST | `/auth/login` | Public |
+| Account | GET | `/api/accounts/me` | JWT |
+| Account | GET | `/api/accounts/{id}` | JWT, own account |
+| Account | GET | `/api/accounts/lookup?email=` | JWT |
+| Account | POST | `/api/accounts/{id}/deposit?amount=` | JWT, own account |
+| Account | POST | `/api/accounts/{id}/withdraw?amount=` | JWT, own account |
+| Account | POST | `/internal/transfers` | Service key |
+| Transaction | POST | `/api/transactions` | JWT, own account as sender |
+| Transaction | GET | `/api/transactions` | JWT, own history |
+| Transaction | GET | `/api/transactions/summary` | JWT |
+| Transaction | GET | `/api/transactions/{id}` | JWT, sender or receiver |
+| Transaction | POST | `/api/transactions/{id}/refund` | JWT, receiver |
+| All three | GET | `/health` | Public |
 
-### Transaction Service (`http://localhost:8082`)
-
-| Method | Endpoint | Auth | Notes |
-|---|---|---|---|
-| `POST` | `/api/transactions` | JWT Required | Process payment (`TransactionRequest`) → `201 Created` (`TransactionResponse`) |
-| `GET` | `/api/transactions/{id}` | JWT Required | Get transaction by UUID *(see Known Limitations below)* |
-
-### Notification Service (`http://localhost:8083`)
-No REST endpoints — Kafka consumer only.
-
-### Example Payment Request
-
-```http
-POST http://localhost:8082/api/transactions
-Authorization: Bearer <jwt-token>
-Content-Type: application/json
-
-{
-  "senderId": "550e8400-e29b-41d4-a716-446655440000",
-  "receiverId": "660e8400-e29b-41d4-a716-446655440001",
-  "amount": 500.00,
-  "idempotencyKey": "txn-001"
-}
-```
-
-### Example Payment Response (`201 Created`)
-
-```json
-{
-  "id": "770e8400-e29b-41d4-a716-446655440002",
-  "senderId": "550e8400-e29b-41d4-a716-446655440000",
-  "receiverId": "660e8400-e29b-41d4-a716-446655440001",
-  "amount": 500.00,
-  "status": "SUCCESS",
-  "idempotencyKey": "txn-001",
-  "createdAt": "2026-12-21T17:49:31.123456"
-}
-```
+Request fields, status codes and error codes are in each service's README.
 
 ---
 
 ## Quick Start
 
-See the full step-by-step instructions in [SETUP.md](SETUP.md).
+You need Java 17+, Node 18+ and Docker Desktop, with all five repositories cloned side by side.
 
-```bash
-# 1. Start infrastructure
-docker-compose up -d
-
-# 2. Run services (separate terminals)
-cd payment-processing-account-service && mvn spring-boot:run
-cd payment-processing-transaction-service && mvn spring-boot:run
-cd payment-processing-notification-service && mvn spring-boot:run
+```powershell
+# Windows, from this folder
+powershell -ExecutionPolicy Bypass -File .\start-local.ps1
 ```
 
-Open MailHog at [http://localhost:8025](http://localhost:8025) to inspect dispatched emails.
+```bash
+# macOS / Linux
+bash start-local.sh
+```
+
+On Windows you can also double-click `start-local.cmd`.
+
+The first run creates `.env` with random secrets. Then open http://localhost:5173 for the app and http://localhost:8025 for emails.
+
+Test the running system:
+
+```bash
+node scripts/e2e-test.mjs
+```
+
+Step-by-step instructions, VS Code steps and troubleshooting are in [SETUP.md](SETUP.md).
 
 ---
 
 ## Known Limitations & Roadmap
 
-Current implementation gaps documented honestly for anyone running or extending the system:
-
-- **No API Gateway / CORS:** Clients call `:8081` and `:8082` directly; add Spring Cloud Gateway or CORS for browser production builds.
-- **Internal `RestTemplate` auth header:** `TransactionService` currently calls `account-service` without forwarding the caller's `Authorization: Bearer` header, causing `403` on debit/credit/email lookup calls.
-- **`GET /api/transactions/{id}` binding:** `TransactionController` currently uses `@RequestBody UUID id` instead of `@PathVariable UUID id`.
-- **Auth hardening:** Login is email-only (no password hashing), `POST /api/accounts` requires a JWT (blocking public self-signup), no `/api/accounts/me` endpoint, and no account ownership checks (IDOR).
-- **Error handling:** No `@RestControllerAdvice` — unhandled `RuntimeException`s return HTTP `500` instead of `400`/`404`/`409`.
-- **Validation:** Missing `@Valid` on `LoginController` and `TransactionController`; missing positive-amount check on deposit/withdraw `amount`.
-- **Consistency:** No compensating refund if debit succeeds and credit fails; Redis lock uses static value `"LOCKED"` and unconditional `delete` instead of owner-safe Lua release; `FAILED` idempotency keys are cached and block retries.
-- **Hardcoded config:** `application.yml` files hardcode `localhost` JDBC URLs, DB credentials, and `jwt.secret` rather than reading environment variables.
-- **Missing APIs:** No `GET /api/transactions` (paginated history), no `GET /api/accounts` search, and no REST/WebSocket notification feed.
-- **Unused compose service:** `zookeeper` is still defined in `docker-compose.yml` even though `apache/kafka:4.1.0` runs in KRaft mode.
+- **Demo money.** Deposits and opening balances come from nowhere; no bank or payment gateway is connected.
+- **No login rate limiting.** Add it before exposing the system to the internet.
+- **Email lookup.** Any signed-in user can check whether an exact email has an account and see that person's name.
+- **No API Gateway.** The HLD shows one, but the browser calls both services directly (CORS is configured, and Vite proxies in development).
+- **No token refresh or revocation, email verification or password reset.**
+- **Refunds are full only.**
+- **Activity shows account IDs, not names.** Transactions do not carry the names of the people involved.
+- **No notification history.** The app announces money that arrives while it is open, by checking every 4 seconds. Notification Service stores nothing.
+- **Dead-letter topic is not monitored.** Check `payment-events-dlt` by hand.
 
 ---
 
 ## Design Decisions
 
 - **Separate databases per service:** Prevents schema coupling and keeps service boundaries clean.
-- **Redis for locking and idempotency:** Atomic `SET NX EX` prevents concurrent race conditions per sender and fast O(1) duplicate detection reduces Postgres load.
+- **PostgreSQL for correctness, Redis for speed:** Unique keys and row locks guarantee the result; Redis turns away duplicates early.
 - **Kafka for notifications:** Decouples email latency and SMTP outages completely from payment execution.
 - **MailHog for local development:** Provides zero-cost SMTP testing with a visual inbox UI on port `8025`.

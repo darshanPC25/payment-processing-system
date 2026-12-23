@@ -1,24 +1,33 @@
-# Setup Guide — darshanPay Payment Processing System
+# Setup Guide
 
-Complete local setup guide aligned with the **actual** configuration and behavior of all services.
+How to run darshanPay on your own computer, from cloning to a first payment.
 
----
+- [1. Install what you need](#1-install-what-you-need)
+- [2. Clone the repositories](#2-clone-the-repositories)
+- [3. Start the system](#3-start-the-system)
+- [4. Check that it works](#4-check-that-it-works)
+- [5. Make a first payment](#5-make-a-first-payment)
+- [Run the tests](#run-the-tests)
+- [Stop](#stop)
+- [Ports](#ports)
+- [Settings](#settings)
+- [Upgrading from the earlier version](#upgrading-from-the-earlier-version)
+- [Troubleshooting](#troubleshooting)
 
-## Prerequisites
+## 1. Install what you need
 
-| Tool | Version | Download |
-|---|---|---|
-| Java | 17+ | [adoptium.net](https://adoptium.net) |
-| Maven | 3.8+ | [maven.apache.org](https://maven.apache.org) |
-| Docker Desktop | Latest | [docker.com](https://www.docker.com/products/docker-desktop) |
-| Git | Latest | [git-scm.com](https://git-scm.com) |
-| Node.js (optional, for frontend) | 18+ | [nodejs.org](https://nodejs.org) |
+| Tool | Version |
+|---|---|
+| Java | 17 or newer |
+| Node.js | 18 or newer |
+| Docker Desktop | with Compose 2.20 or newer |
+| Git | any recent version |
 
----
+You don't need Maven. Each service includes the Maven wrapper.
 
-## Step 1 — Clone All Backend Repositories
+## 2. Clone the repositories
 
-Inside a workspace folder (for example, `Desktop/Project`):
+Put all five in the same folder. They find each other by these names.
 
 ```bash
 git clone https://github.com/darshanPC25/payment-processing-system.git
@@ -28,233 +37,189 @@ git clone https://github.com/darshanPC25/payment-processing-notification-service
 git clone https://github.com/darshanPC25/payment-processing-frontend.git
 ```
 
----
+## 3. Start the system
 
-## Step 2 — Start Infrastructure with Docker
+Start Docker Desktop, then choose **one** of these three ways. The first start takes several minutes while images and libraries download.
 
-From inside `payment-processing-system`:
+### A. With the start script
 
-```bash
-docker-compose up -d
+From the `payment-processing-system` folder:
+
+```powershell
+# Windows (or double-click start-local.cmd)
+powershell -ExecutionPolicy Bypass -File .\start-local.ps1
 ```
 
-Containers started by `docker-compose.yml`:
-
-| Container | Image | Host Port | Purpose |
-|---|---|---|---|
-| `postgres-account` | `postgres:15` | `5434` | Account Service database (`account_db`) |
-| `postgres-transaction` | `postgres:15` | `5435` | Transaction Service database (`transaction_db`) |
-| `redis` | `redis:7` | `6379` | Distributed lock & idempotency cache |
-| `kafka` | `apache/kafka:4.1.0` | `9092` | Message broker (KRaft mode) |
-| `zookeeper` | `confluentinc/cp-zookeeper:7.5.0` | `2181` | **Unused** (Kafka runs in KRaft mode) |
-| `mailhog` | `mailhog/mailhog` | `1025` / `8025` | Local SMTP server & Web UI |
-
-Verify containers are healthy:
-
 ```bash
-docker ps
+# macOS / Linux
+bash start-local.sh
 ```
 
----
+The script creates `.env` with random secrets if it is missing. It then starts the containers, each service in turn, and the app.
 
-## Step 3 — Configuration Notes
+### B. From VS Code
 
-Each Spring Boot service **currently hardcodes** its local settings in `src/main/resources/application.yml` (`localhost:5434`, `localhost:5435`, `localhost:6379`, `localhost:9092`, `admin`/`admin123`, and `jwt.secret`).
+You need the **Extension Pack for Java**, **Spring Boot Extension Pack** and **Container Tools** extensions.
 
-- You do **not** need `.env` files to run locally with the default `docker-compose.yml`.
-- If you customize DB URLs, credentials, or `jwt.secret`, update `application.yml` in **both** `account-service` and `transaction-service` so the JWT signing secret stays identical across both services.
-- For production deployments, externalize all credentials and `jwt.secret` to environment variables (`${DB_URL}`, `${DB_USERNAME}`, `${DB_PASSWORD}`, `${JWT_SECRET}`).
+1. Create `.env` (see [Settings](#settings)).
+2. Open the folder that holds all five repositories.
+3. Open `payment-processing-system/docker-compose.yml` and click **Run All Services**, just above `services:`.
 
----
+   ![docker-compose.yml in VS Code, with the Run links above services and postgres-account](docs/screenshots/vscode-compose.png)
 
-## Step 4 — Start the Microservices
+4. In the **Spring Boot Dashboard**, run `account-service`, then `transaction-service`, then `notification-service`. A green dot means it is running.
 
-Start each service in a **separate terminal window** in this order:
+   ![Spring Boot Dashboard with all three services running](docs/screenshots/vscode-spring.png)
 
-**Terminal 1 — Account Service (`:8081`)**
+5. Choose **Terminal > Run Task > npm**. Run **npm: install** the first time, then **npm: dev**. If it asks about scanning the task output, choose **Continue without scanning**.
+
+### C. By hand
+
+1. Create `.env` (see [Settings](#settings)).
+2. In `payment-processing-system`, run `docker compose up -d --wait`.
+3. In four separate terminals, in this order:
+
 ```bash
 cd payment-processing-account-service
-mvn spring-boot:run
+./mvnw spring-boot:run
 ```
 
-**Terminal 2 — Transaction Service (`:8082`)**
 ```bash
 cd payment-processing-transaction-service
-mvn spring-boot:run
+./mvnw spring-boot:run
 ```
 
-**Terminal 3 — Notification Service (`:8083`)**
 ```bash
 cd payment-processing-notification-service
-mvn spring-boot:run
+./mvnw spring-boot:run
 ```
-
-> Tip: On Windows PowerShell, Maven Wrapper (`.\mvnw.cmd spring-boot:run`) can be used if Maven isn't installed globally.
-
----
-
-## Step 5 — Verify Account Service Is Responding
-
-> **Important:** The actual login endpoint is **`POST /auth/login`** (not `/api/auth/login`).
 
 ```bash
-curl -i -X POST http://localhost:8081/auth/login \
-  -H "Content-Type: application/json" \
-  -d '{"email":"missing@example.com"}'
-```
-
-**Expected right now:** HTTP **`500 Internal Server Error`** (because `AccountService` throws an unhandled `RuntimeException("Account not found with email: ...")` and there is no `@RestControllerAdvice` yet). Receiving that JSON error confirms Account Service and PostgreSQL are connected and responding.
-
----
-
-## Step 6 — Testing the Payment Flow
-
-### Important Current Limitations
-Before testing end-to-end payments in Postman/curl, note three current backend behaviors:
-1. **`POST /api/accounts` requires a valid JWT** (`SecurityConfig` only permits `/auth/**`). For initial local seeding, you can either temporarily permit `POST /api/accounts` or insert seed rows directly into `account_db.accounts` via `psql`/DBeaver.
-2. **`TransactionService` omits the `Authorization` header** when calling `account-service` via `RestTemplate`, so debit/credit/email calls fail with `403` until `Authorization` forwarding (or service auth) is added.
-3. **`GET /api/transactions/{id}` uses `@RequestBody UUID id`** instead of `@PathVariable UUID id`, so standard `GET` requests without a body return `400`.
-
-### 1. Login to obtain a JWT token
-
-```bash
-curl -X POST http://localhost:8081/auth/login \
-  -H "Content-Type: application/json" \
-  -d '{"email":"alice@example.com"}'
-```
-
-Response (`200 OK`):
-```json
-{
-  "token": "eyJhbGciOiJIUzI1NiJ9...",
-  "email": "alice@example.com"
-}
-```
-
-### 2. Create a wallet (requires Bearer JWT)
-
-```bash
-curl -X POST http://localhost:8081/api/accounts \
-  -H "Content-Type: application/json" \
-  -H "Authorization: Bearer <your-jwt-token>" \
-  -d '{
-    "name": "Bob",
-    "email": "bob@example.com",
-    "initialBalance": 500.00
-  }'
-```
-
-### 3. Get wallet details
-
-```bash
-curl http://localhost:8081/api/accounts/<account-uuid> \
-  -H "Authorization: Bearer <your-jwt-token>"
-```
-
-### 4. Deposit or withdraw funds
-
-```bash
-curl -X POST "http://localhost:8081/api/accounts/<account-uuid>/deposit?amount=250.00" \
-  -H "Authorization: Bearer <your-jwt-token>"
-
-curl -X POST "http://localhost:8081/api/accounts/<account-uuid>/withdraw?amount=100.00" \
-  -H "Authorization: Bearer <your-jwt-token>"
-```
-
-### 5. Process a payment
-
-```bash
-curl -X POST http://localhost:8082/api/transactions \
-  -H "Content-Type: application/json" \
-  -H "Authorization: Bearer <your-jwt-token>" \
-  -d '{
-    "senderId": "<alice-account-uuid>",
-    "receiverId": "<bob-account-uuid>",
-    "amount": 200.00,
-    "idempotencyKey": "txn-001"
-  }'
-```
-
-### 6. Test idempotency
-
-Resend the exact same `POST /api/transactions` payload with `"idempotencyKey": "txn-001"`. Transaction Service returns the existing transaction record instead of reprocessing it.
-
-### 7. Inspect dispatched emails
-
-Open [http://localhost:8025](http://localhost:8025) in your browser to view the sender and receiver confirmation emails in MailHog.
-
----
-
-## Step 7 — Run the darshanPay Frontend (Optional)
-
-Clone (if you skipped it in Step 1) and run [payment-processing-frontend](https://github.com/darshanPC25/payment-processing-frontend):
-
-```bash
-git clone https://github.com/darshanPC25/payment-processing-frontend.git
 cd payment-processing-frontend
-npm install --legacy-peer-deps
+npm ci --legacy-peer-deps
 npm run dev
 ```
 
-Frontend runs at [http://localhost:5173](http://localhost:5173) and proxies `/auth`, `/api/accounts` → `:8081` and `/api/transactions` → `:8082` automatically (avoiding local CORS issues).
+On Windows, use `.\mvnw.cmd` instead of `./mvnw`.
 
----
+## 4. Check that it works
 
-## Ports Reference
+Each of these should answer `"status":"UP"`:
 
-| Service | Port |
+- http://localhost:8081/health (account-service)
+- http://localhost:8082/health (transaction-service)
+- http://localhost:8083/health (notification-service)
+
+Then open the app at **http://localhost:5173**. You should see the sign-in page:
+
+![darshanPay sign-in page](docs/screenshots/sign-in.png)
+
+## 5. Make a first payment
+
+1. Choose **Open an account** and fill in the form. The opening balance is demo money, so pick any amount.
+
+   ![Account form with an opening balance of ₹8,370](docs/screenshots/open-account.png)
+
+2. In a **private window**, open a second account with a different email. This is the person you'll pay. Leave them signed in on Home.
+3. Back in the first window, choose **Send money**. Enter the second person's email and an amount, then choose **Review payment**. Check the name and send it.
+
+   ![Review page before sending ₹770 to Ravi Kumar](docs/screenshots/send-review.png)
+
+4. Look at the second window. The money arrives within a few seconds, without a refresh.
+
+   ![Receiver's Home page with the message: You received ₹770.00](docs/screenshots/money-received.png)
+
+5. Open **http://localhost:8025** to read the emails sent to both people.
+
+   ![MailHog inbox with payment and refund emails](docs/screenshots/emails.png)
+
+To try a refund, open the payment from the receiver's **Activity** page and choose **Refund**.
+
+## Run the tests
+
+With the system running, test it through its real APIs. This creates throwaway accounts and never touches yours.
+
+```bash
+# from payment-processing-system
+node scripts/e2e-test.mjs
+```
+
+It should end with:
+
+```text
+33 passed, 0 failed
+```
+
+Each service also has its own tests, which need nothing else running:
+
+```bash
+# from any of the three service folders
+./mvnw test
+```
+
+## Stop
+
+Stop the services: close their windows, press Ctrl+C in their terminals, or use the stop button in the Spring Boot Dashboard. Then, in `payment-processing-system`:
+
+```bash
+docker compose down
+```
+
+Your data is kept for next time. Adding `-v` **deletes all accounts and payments**.
+
+## Ports
+
+| What | Port |
 |---|---|
-| Frontend Dev Server (Vite) | `5173` |
-| Account Service | `8081` |
-| Transaction Service | `8082` |
-| Notification Service | `8083` |
-| PostgreSQL (`account_db`) | `5434` |
-| PostgreSQL (`transaction_db`) | `5435` |
-| Redis | `6379` |
-| Kafka (KRaft) | `9092` |
-| Zookeeper (unused) | `2181` |
-| MailHog Web UI | `8025` |
-| MailHog SMTP | `1025` |
+| App | 5173 |
+| Account Service | 8081 |
+| Transaction Service | 8082 |
+| Notification Service | 8083 |
+| PostgreSQL `account_db` | 5434 |
+| PostgreSQL `transaction_db` | 5435 |
+| Redis | 6379 |
+| Kafka | 9092 |
+| MailHog SMTP | 1025 |
+| MailHog inbox | 8025 |
 
----
+## Settings
 
-## Stopping Everything
+Docker Compose and all three services read `payment-processing-system/.env`. The start script creates it for you. To create it yourself, copy `.env.example` to `.env` and fill in the two empty values:
 
-Stop each Spring Boot service (and Vite dev server) with `Ctrl+C`.
+| Variable | What to enter |
+|---|---|
+| `JWT_SECRET` | A random value of at least 32 characters. It signs login tokens |
+| `INTERNAL_API_KEY` | A different random value of at least 32 characters. The services use it to trust each other |
+| `ACCOUNT_DB_USERNAME`, `ACCOUNT_DB_PASSWORD` | Already filled in for local use |
+| `TRANSACTION_DB_USERNAME`, `TRANSACTION_DB_PASSWORD` | Already filled in for local use |
 
-Stop Docker containers (keeping database data):
-
-```bash
-docker-compose down
-```
-
-Stop Docker containers and **delete all persisted data volumes**:
+This command prints a suitable random value. Run it twice:
 
 ```bash
-docker-compose down -v
+node -e "console.log(require('crypto').randomBytes(32).toString('hex'))"
 ```
 
----
+Never commit `.env`; Git already ignores it. The optional settings are listed in each service's README.
+
+## Upgrading from the earlier version
+
+- Existing databases are migrated on first start and keep their data.
+- Everyone must sign in again.
+- Older accounts have no password. Set one with the SQL in the account-service README.
+- The JWT secret that used to be in `application.yml` is in the Git history, so do not reuse it.
+- Zookeeper was removed from Compose. If an old container is still around, run `docker compose up -d --remove-orphans`.
 
 ## Troubleshooting
 
-**Docker containers fail to start**
-Ensure Docker Desktop is fully running before running `docker-compose up -d`.
-
-**Port conflict on `5432`**
-Local PostgreSQL uses `5432`. This project maps Docker Postgres instances to `5434` and `5435` to avoid conflicts.
-
-**PostgreSQL timezone error (`invalid value for parameter "TimeZone": "Asia/Calcutta"`)**
-All three Spring Boot `main()` methods already call `TimeZone.setDefault(TimeZone.getTimeZone("UTC"))` before `SpringApplication.run(...)`. Ensure you are running the latest code from each repo.
-
-**Missing JWT returns `403` instead of `401`**
-Expected with the current Spring Security configuration (no custom `AuthenticationEntryPoint` is configured).
-
-**Kafka consumer not receiving events**
-Verify Kafka is up (`docker ps`) and inspect or reset the topic:
-```bash
-docker exec -it kafka /opt/kafka/bin/kafka-topics.sh \
-  --bootstrap-server localhost:9092 \
-  --list
-```
-*(Note: the `apache/kafka:4.1.0` image ships CLI tools under `/opt/kafka/bin/`.)*
+| Problem | Fix |
+|---|---|
+| Docker Compose fails straight away | Docker Desktop is not running yet. Start it and try again |
+| `create .env from .env.example` | `.env` is missing. See [Settings](#settings) |
+| `Could not resolve placeholder 'JWT_SECRET'` | `.env` is missing or incomplete in `payment-processing-system` |
+| `password authentication failed for user` | The database was created with another password. Put that one in `.env` |
+| `container name is already in use` | The containers were created from the account-service folder before. Run `docker compose down` there, without `-v` |
+| `Port 8081 was already in use` | An earlier copy of the service is still running. Stop it first |
+| The app says "Can't reach darshanPay" | A service is not running. Check the three health pages in step 4 |
+| `PAYMENTS_UNAVAILABLE` | Redis is not running |
+| A payment stays pending | account-service is not reachable, or `INTERNAL_API_KEY` differs between services. Fix it and the payment finishes by itself |
+| No emails | Check http://localhost:8083/health. Emails go out once Kafka is reachable |
